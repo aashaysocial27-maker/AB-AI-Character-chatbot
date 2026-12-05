@@ -26,6 +26,8 @@ import { OPENAI_VOICES, STYLES, type CheckIns, type ReadingStyle, type VoiceEngi
 const RATES = [0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2];
 
 export interface VoicePanelProps {
+  /** Slide mode: always the teacher style, no reading-style or check-in choices. */
+  slidesMode?: boolean;
   engine: VoiceEngine;
   style: ReadingStyle;
   checkIns: CheckIns;
@@ -65,6 +67,7 @@ export function PlayerBar({
   onChapter,
   onSeek,
   onBookmark,
+  stepLabel = "chapter",
   voice,
 }: {
   status: SpeechStatus;
@@ -82,7 +85,9 @@ export function PlayerBar({
   onSkip: (delta: number) => void;
   onChapter: (delta: number) => void;
   onSeek: (unit: number) => void;
-  onBookmark: () => void;
+  onBookmark?: () => void;
+  /** Labels for the big skip buttons (default: chapter). */
+  stepLabel?: string;
   voice: VoicePanelProps;
 }) {
   const [open, setOpen] = useState(false);
@@ -110,21 +115,24 @@ export function PlayerBar({
           style={{ ["--pct" as string]: `${pct}%` }}
         />
         <span className="hidden max-w-[16rem] truncate text-[11px] text-muted sm:block">
-          {chapterTitle} · <span className="font-medium text-ink/70">{Math.round(chapterPercent)}% read</span>
+          {chapterTitle}
+          {stepLabel === "chapter" && <> · <span className="font-medium text-ink/70">{Math.round(chapterPercent)}% read</span></>}
         </span>
       </div>
 
       <div className="mt-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center">
-          <button type="button" className={iconBtn} onClick={() => onChapter(-1)} disabled={!hasPrevChapter} aria-label="Previous chapter" title="Previous chapter">
+          <button type="button" className={iconBtn} onClick={() => onChapter(-1)} disabled={!hasPrevChapter} aria-label={`Previous ${stepLabel}`} title={`Previous ${stepLabel}`}>
             <SkipBack className="size-4" strokeWidth={1.75} />
           </button>
           <button type="button" className={iconBtn} onClick={() => onSkip(-1)} aria-label="Previous sentence" title="Previous sentence">
             <Undo2 className="size-4" strokeWidth={1.75} />
           </button>
-          <button type="button" className={`${iconBtn} hidden sm:grid`} onClick={onBookmark} aria-label="Stop here (bookmark)" title="Stop here: save a bookmark">
-            <Bookmark className="size-4" strokeWidth={1.75} />
-          </button>
+          {onBookmark && (
+            <button type="button" className={`${iconBtn} hidden sm:grid`} onClick={onBookmark} aria-label="Stop here (bookmark)" title="Stop here: save a bookmark">
+              <Bookmark className="size-4" strokeWidth={1.75} />
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -152,13 +160,15 @@ export function PlayerBar({
         </div>
 
         <div className="flex items-center">
-          <button type="button" className={`${iconBtn} sm:hidden`} onClick={onBookmark} aria-label="Stop here (bookmark)">
-            <Bookmark className="size-4" strokeWidth={1.75} />
-          </button>
+          {onBookmark && (
+            <button type="button" className={`${iconBtn} sm:hidden`} onClick={onBookmark} aria-label="Stop here (bookmark)">
+              <Bookmark className="size-4" strokeWidth={1.75} />
+            </button>
+          )}
           <button type="button" className={iconBtn} onClick={() => onSkip(1)} aria-label="Next sentence" title="Next sentence">
             <Redo2 className="size-4" strokeWidth={1.75} />
           </button>
-          <button type="button" className={iconBtn} onClick={() => onChapter(1)} disabled={!hasNextChapter} aria-label="Next chapter" title="Next chapter">
+          <button type="button" className={iconBtn} onClick={() => onChapter(1)} disabled={!hasNextChapter} aria-label={`Next ${stepLabel}`} title={`Next ${stepLabel}`}>
             <SkipForward className="size-4" strokeWidth={1.75} />
           </button>
           <button
@@ -325,6 +335,8 @@ function VoicePanel(p: VoicePanelProps & { onClose: () => void }) {
         </div>
       )}
 
+      {!p.slidesMode && (
+        <>
       {/* Style */}
       <p className="mt-4 text-xs font-medium text-ink/80">Reading style</p>
       <div className="mt-1.5 grid grid-cols-3 gap-1">
@@ -363,6 +375,9 @@ function VoicePanel(p: VoicePanelProps & { onClose: () => void }) {
       <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
         Reading pauses and the AI from Ask settings explains what you just heard, then carries on.
       </p>
+
+        </>
+      )}
 
       {/* Speed */}
       <p className="mt-4 text-xs font-medium text-ink/80">Speed</p>

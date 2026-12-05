@@ -31,6 +31,8 @@ export function AskPanel({
   speakingText,
   onStopSpeaking,
   seed,
+  quick = QUICK,
+  subject = "chapter",
 }: {
   bookTitle: string;
   chapterTitle: string;
@@ -47,6 +49,10 @@ export function AskPanel({
   onStopSpeaking: () => void;
   /** A question sent from elsewhere (e.g. "Ask AI" on a selected word). */
   seed: { text: string; n: number } | null;
+  /** Suggested questions shown before the first message. */
+  quick?: { label: string; prompt: string }[];
+  /** What is being read: "chapter" or "slide". */
+  subject?: string;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -111,7 +117,7 @@ export function AskPanel({
       <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div className="min-w-0">
           <h2 className="flex items-center gap-1.5 text-sm font-semibold">
-            <Sparkles className="size-4" strokeWidth={1.75} aria-hidden /> Ask about this chapter
+            <Sparkles className="size-4" strokeWidth={1.75} aria-hidden /> Ask about this {subject}
           </h2>
           <p className="truncate text-[11px] text-muted">
             {provider.label} · {provider.models.find((m) => m.id === model)?.label ?? model}
@@ -163,11 +169,11 @@ export function AskPanel({
         {messages.length === 0 && (
           <div className="rounded-2xl bg-page/70 p-4">
             <p className="text-sm leading-relaxed text-ink/80">
-              Ask anything about <span className="font-medium">{chapterTitle}</span>. The AI sees this chapter&apos;s text
-              and the sentence you are at.
+              Ask anything about <span className="font-medium">{chapterTitle}</span>. The AI sees this {subject}&apos;s text
+              and where you are.
             </p>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {QUICK.map((q) => (
+              {quick.map((q) => (
                 <button
                   key={q.label}
                   type="button"

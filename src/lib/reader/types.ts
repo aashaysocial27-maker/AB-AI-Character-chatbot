@@ -38,7 +38,29 @@ export interface StoredBook extends ParsedBook {
   file: Blob;
 }
 
+/** One slide of a presentation. */
+export interface Slide {
+  title: string;
+  /** Text on the slide, in order, with bullet level (0 = top). */
+  lines: { text: string; level: number }[];
+  /** Speaker notes (PowerPoint only). */
+  notes?: string;
+  /** Pictures on the slide (PowerPoint only; PDF slides are rendered whole instead). */
+  images?: Blob[];
+}
+
+export interface StoredDeck {
+  kind: "slides";
+  id: string;
+  title: string;
+  source: "pdf" | "pptx";
+  slides: Slide[];
+  file: Blob;
+  addedAt: number;
+}
+
 export interface BookSummary {
+  kind?: "book" | "slides";
   id: string;
   title: string;
   author?: string;

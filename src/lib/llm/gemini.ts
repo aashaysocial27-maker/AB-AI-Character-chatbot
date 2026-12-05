@@ -6,12 +6,20 @@ import { MAX_OUTPUT_TOKENS, type StreamReply } from "./types";
  * Gemini keeps the system prompt out of the conversation:
  * `config.systemInstruction` holds the persona, `contents` holds the turns.
  */
-export const streamGemini: StreamReply = async function* ({ apiKey, model, systemInstruction, messages, signal }) {
+export const streamGemini: StreamReply = async function* ({ apiKey, model, systemInstruction, messages, images, signal }) {
   const ai = new GoogleGenAI({ apiKey });
 
   const stream = await ai.models.generateContentStream({
     model,
-    contents: messages.map((m) => ({ role: m.role, parts: [{ text: m.text }] })),
+    contents: messages.map((m, i) => ({
+      role: m.role,
+      parts: [
+        ...(images?.length && i === messages.length - 1
+          ? images.map((img) => ({ inlineData: { mimeType: img.mediaType, data: img.data } }))
+          : []),
+        { text: m.text },
+      ],
+    })),
     config: {
       systemInstruction,
       temperature: 0.9,

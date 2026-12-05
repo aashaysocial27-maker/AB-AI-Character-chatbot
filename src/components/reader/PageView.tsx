@@ -21,6 +21,7 @@ export function PageView({
   word = [],
   onPoint,
   pageRead = false,
+  unitLabel = "PDF page",
 }: {
   file: Blob;
   page: number;
@@ -33,6 +34,8 @@ export function PageView({
   onPoint?: (pageIndex: number, x: number, y: number) => void;
   /** This page has been listened to. */
   pageRead?: boolean;
+  /** Word used in "PDF page 3 of 10". */
+  unitLabel?: string;
 }) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const [viewport, setViewport] = useState<{ page: number; vp: Viewport } | null>(null);
@@ -140,7 +143,7 @@ export function PageView({
           Previous
         </button>
         <span className="tabular-nums">
-          PDF page {page} of {pageCount}
+          {unitLabel} {page} of {pageCount}
           {pageRead && <span className="ml-1.5 rounded-full bg-[#e3f4ea] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1f6b47]">✓ read</span>}
         </span>
         <button
