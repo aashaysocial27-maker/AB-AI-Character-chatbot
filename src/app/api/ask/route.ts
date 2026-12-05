@@ -20,7 +20,7 @@ const DEPTH: Record<string, string> = {
   deep: "about 220 to 320 words, with an everyday example or analogy",
 };
 
-function slidePrompt(deck: string, slideLabel: string, slideText: string, earlier: string, depth: string) {
+function slidePrompt(deck: string, slideLabel: string, slideText: string, earlier: string, depth: string, pointers: boolean) {
   return [
     "You are an experienced, warm teacher presenting a slide deck to a student, one slide at a time, as if standing in front of the class.",
     "You will see the slide as a picture (when available) and its text and speaker notes. Understand the slide: its message, every point, and any diagram, chart, table, image or formula on it.",
@@ -32,6 +32,12 @@ function slidePrompt(deck: string, slideLabel: string, slideText: string, earlie
     "- If the slide is only a title or section divider, introduce the topic briefly instead.",
     `Length: ${DEPTH[depth] ?? DEPTH.standard}.`,
     "Write it exactly as it will be spoken: plain sentences, no Markdown, no bullet symbols, no headings, no emojis. Spell out symbols when needed so it reads well aloud.",
+    ...(pointers
+      ? [
+          "",
+          "You also point at the slide while you talk. The slide's parts are numbered below. Begin every sentence that is about a specific part with that part's number in square brackets, for example: [4] Look at the loop on the right. For a diagram or chart, use the label or caption inside the box, arrow or bar you mean. Point at most parts you discuss, in the order you discuss them. Sentences about the slide in general get no number. Never say the numbers or mention the brackets.",
+        ]
+      : []),
     "",
     `Deck: ${deck || "Untitled"}`,
     `Now presenting: ${slideLabel}`,
@@ -172,6 +178,7 @@ export async function POST(request: Request) {
             str(body.passage, 12_000),
             str(body.context, 8000),
             str(body.depth, 20),
+            body.pointers === true,
           )
         : systemPrompt(
             task,

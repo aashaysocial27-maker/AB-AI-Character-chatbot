@@ -253,3 +253,153 @@ export async function shrinkImage(blob: Blob, max = 1024): Promise<SlideImage | 
     return null;
   }
 }
+
+// ---------- numbered parts of a slide, for the teacher's pointer ----------
+
+/** A part of a slide the teacher can point at. `box` is in fractions of the slide (top-left origin). */
+export interface SlidePart {
+  id: number;
+  text: string;
+  box?: { x0: number; y0: number; x1: number; y1: number };
+}
+
+/**
+ * Groups a PDF slide's text into parts: lines of the same size that sit
+ * together become one part (a bullet, a diagram label, a caption).
+ */
+export async function pdfSlideParts(doc: PdfDocument, pageNumber: number): Promise<SlidePart[]> {
+  const page = await doc.getPage(pageNumber);
+  const [x0, y0, x1, y1] = page.view;
+  const width = x1 - x0;
+  const height = y1 - y0;
+  const content = await page.getTextContent();
+
+  // 1. Runs: pieces of text on the same line with no wide gap between them.
+  //    (Unlike book lines, a slide line is split where there is a gap, so a
+  //    paragraph and a diagram label at the same height stay apart.)
+  type Run = { text: string; x: number; xEnd: number; y: number; h: number };
+  const pieces = (content.items as RawItem[])
+    .filter((it) => it.str?.trim() && Math.abs(it.transform[1]) < 0.01 && Math.abs(it.transform[2]) < 0.01)
+    .map((it) => {
+      const h = Math.abs(it.transform[3]) || it.height || 10;
+      return { str: it.str, x: it.transform[4], xEnd: it.transform[4] + it.width, y: y1 - it.transform[5], h };
+    })
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+  const runs: Run[] = [];
+  for (const pc of pieces) {
+    const run = runs.find(
+      (r) => Math.abs(r.y - pc.y) < Math.min(r.h, pc.h) * 0.5 && pc.x >= r.x - pc.h && pc.x - r.xEnd < Math.max(r.h, pc.h) * 1.2,
+    );
+    if (run) {
+      const gap = pc.x - run.xEnd;
+      run.text += (gap > pc.h * 0.15 && !run.text.endsWith(" ") && !pc.str.startsWith(" ") ? " " : "") + pc.str;
+      run.xEnd = Math.max(run.xEnd, pc.xEnd);
+      run.h = Math.max(run.h, pc.h);
+    } else {
+      runs.push({ text: pc.str, x: pc.x, xEnd: pc.xEnd, y: pc.y, h: pc.h });
+    }
+  }
+  const lines = runs
+    .map((r) => ({ ...r, text: r.text.replace(/\s+/g, " ").trim() }))
+    .filter((r) => r.text && !/^\d{1,3}$/.test(r.text))
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+
+  /**
+   * A line wrapped onto the next one: its text column is wide (a paragraph,
+   * not a list of short bullets) and the line runs almost to the column's
+   * right edge.
+   */
+  const wraps = (prevX0: number, prevEnd: number, h: number) => {
+    const colRight = Math.max(
+      ...lines.filter((o) => Math.abs(o.x - prevX0) < h * 1.5 && Math.abs(o.h - h) < h * 0.25).map((o) => o.xEnd),
+      prevEnd,
+    );
+    return colRight - prevX0 > h * 12 && prevEnd >= colRight - h * 2.5;
+  };
+
+  // 2. Parts: runs that continue one another (wrapped lines, two-line labels).
+  type Block = { text: string[]; x0: number; x1: number; top: number; bottom: number; h: number; lastY: number; lastX: number; lastEnd: number };
+  const blocks: Block[] = [];
+  for (const l of lines) {
+    const top = l.y - l.h * 0.85;
+    const bottom = l.y + l.h * 0.25;
+    const b = blocks.find((k) => {
+      if (Math.abs(k.h - l.h) >= k.h * 0.3) return false;
+      const dy = l.y - k.lastY;
+      if (dy <= 0 || dy > l.h * 1.8) return false;
+      // Overlapping horizontally by at least half of the narrower line.
+      const overlap = Math.min(l.xEnd, k.lastEnd) - Math.max(l.x, k.lastX);
+      if (overlap < Math.min(l.xEnd - l.x, k.lastEnd - k.lastX) * 0.5) return false;
+      const prevText = k.text[k.text.length - 1];
+      // A label running onto a second line ("Read all the text / so far")…
+      const continues = /^[a-z(,;–—-]/.test(l.text) && /[A-Za-z,]$/.test(prevText);
+      // …or a paragraph wrapping back to its left margin.
+      const wrapped = l.x <= k.lastX + l.h && l.x >= k.x0 - l.h && wraps(k.lastX, k.lastEnd, k.h);
+      return continues || wrapped;
+    });
+    if (b) {
+      b.text.push(l.text);
+      b.x0 = Math.min(b.x0, l.x);
+      b.x1 = Math.max(b.x1, l.xEnd);
+      b.bottom = Math.max(b.bottom, bottom);
+      b.lastY = l.y;
+      b.lastX = l.x;
+      b.lastEnd = l.xEnd;
+    } else {
+      blocks.push({ text: [l.text], x0: l.x, x1: l.xEnd, top, bottom, h: l.h, lastY: l.y, lastX: l.x, lastEnd: l.xEnd });
+    }
+  }
+  page.cleanup();
+  return blocks.slice(0, 50).map((b, i) => ({
+    id: i + 1,
+    text: b.text.join(" ").replace(/\s+/g, " ").slice(0, 160),
+    box: {
+      x0: Math.max(0, (b.x0 - x0) / width),
+      x1: Math.min(1, (b.x1 - x0) / width),
+      y0: Math.max(0, b.top / height),
+      y1: Math.min(1, b.bottom / height),
+    },
+  }));
+}
+
+/** How many bullet lines the PowerPoint slide card shows (and so can point at). */
+export const PPTX_VISIBLE_LINES = 14;
+
+/** Parts of a PowerPoint slide: the title, each bullet shown, each picture. Positions come from the drawn card. */
+export function pptxSlideParts(slide: Slide): SlidePart[] {
+  const parts: SlidePart[] = [{ id: 1, text: slide.title }];
+  slide.lines.slice(0, PPTX_VISIBLE_LINES).forEach((l) => parts.push({ id: parts.length + 1, text: l.text.slice(0, 160) }));
+  (slide.images ?? []).forEach((_, k) => parts.push({ id: parts.length + 1, text: `(picture ${k + 1} on the slide)` }));
+  return parts;
+}
+
+export function partsText(parts: SlidePart[]): string {
+  return parts.map((p) => `[${p.id}] ${p.text}`).join("\n");
+}
+
+/** One spoken sentence of an explanation, with the slide parts it points at. */
+export interface PointedUnit {
+  text: string;
+  parts: number[];
+}
+
+/**
+ * Splits an explanation into paragraphs of sentences, taking out the [n]
+ * pointer tags the AI put in front of sentences and remembering them.
+ */
+export function parseExplanation(raw: string, split: (p: string) => string[]): PointedUnit[][] {
+  return raw
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) =>
+      split(p)
+        .map((s) => {
+          const ids = [...s.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1]));
+          const text = s.replace(/\s*\[\d{1,2}\]\s*/g, " ").replace(/\s{2,}/g, " ").replace(/^\s+/, "");
+          return { text, parts: ids };
+        })
+        .filter((u) => u.text.trim()),
+    )
+    .filter((p) => p.length > 0);
+}

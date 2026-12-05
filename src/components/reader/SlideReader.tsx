@@ -25,7 +25,18 @@ import { streamAsk } from "@/lib/reader/ask";
 import { splitUnits } from "@/lib/reader/layout";
 import { openPdf, type PdfDocument } from "@/lib/reader/pdfjs";
 import { setSummary } from "@/lib/reader/progress";
-import { renderPdfSlide, shrinkImage, slideText, type SlideImage } from "@/lib/reader/slides";
+import {
+  parseExplanation,
+  partsText,
+  pdfSlideParts,
+  pptxSlideParts,
+  PPTX_VISIBLE_LINES,
+  renderPdfSlide,
+  shrinkImage,
+  slideText,
+  type SlideImage,
+  type SlidePart,
+} from "@/lib/reader/slides";
 import {
   getAiSettings,
   getProgress,
@@ -40,6 +51,7 @@ import { useSpeech, useVoices } from "@/lib/reader/useSpeech";
 import { AskPanel } from "./AskPanel";
 import { PageView } from "./PageView";
 import { PlayerBar } from "./PlayerBar";
+import { SlidePointer, type Box } from "./SlidePointer";
 
 type Depth = "quick" | "standard" | "deep";
 
@@ -138,26 +150,50 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
     };
   }, [deck]);
 
+  // Numbered parts of each slide (with positions for PDF), for the pointer.
+  const partsCache = useRef(new Map<number, Promise<SlidePart[]>>());
+  const partsFor = useCallback(
+    (i: number): Promise<SlidePart[]> => {
+      let p = partsCache.current.get(i);
+      if (!p) {
+        p =
+          deck.source === "pdf" && pdfDoc.current
+            ? pdfDoc.current.then((d) => pdfSlideParts(d, i + 1)).catch(() => [])
+            : Promise.resolve(pptxSlideParts(deck.slides[i]));
+        partsCache.current.set(i, p);
+      }
+      return p;
+    },
+    [deck],
+  );
+  const [slideParts, setSlideParts] = useState<{ slide: number; parts: SlidePart[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void partsFor(slideIdx).then((parts) => live && setSlideParts({ slide: slideIdx, parts }));
+    return () => {
+      live = false;
+    };
+  }, [partsFor, slideIdx]);
+
   const slide = deck.slides[slideIdx];
   const key = (i: number) => `${depth}:${i}`;
   const script = scripts[key(slideIdx)] ?? "";
 
-  // The explanation as speakable sentences.
-  const { units, unitParagraph } = useMemo(() => {
+  // The explanation as speakable sentences, each with the slide parts it points at.
+  const parsed = useMemo(() => parseExplanation(script, splitUnits), [script]);
+  const { units, unitParagraph, unitParts } = useMemo(() => {
     const u: string[] = [];
     const para: number[] = [];
-    script
-      .split(/\n+/)
-      .map((p) => p.trim())
-      .filter(Boolean)
-      .forEach((p, pi) =>
-        splitUnits(p).forEach((s) => {
-          u.push(s);
-          para.push(pi);
-        }),
-      );
-    return { units: u, unitParagraph: para };
-  }, [script]);
+    const pts: number[][] = [];
+    parsed.forEach((p, pi) =>
+      p.forEach((s) => {
+        u.push(s.text);
+        para.push(pi);
+        pts.push(s.parts);
+      }),
+    );
+    return { units: u, unitParagraph: para, unitParts: pts };
+  }, [parsed]);
   const paragraphEnds = useMemo(() => unitParagraph.map((p, i) => unitParagraph[i + 1] !== p), [unitParagraph]);
 
   const autoplay = useRef(false);
@@ -226,7 +262,7 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
 
       const job = (async () => {
         const s = deck.slides[i];
-        const images = await imagesFor(s, i);
+        const [images, parts] = await Promise.all([imagesFor(s, i), partsFor(i)]);
         // The three slides before this one, so the explanation flows on from them.
         const earlier = Array.from({ length: Math.min(3, i) }, (_, k2) => i - Math.min(3, i) + k2)
           .map((j) => {
@@ -243,8 +279,9 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
             bookTitle: deck.title,
             chapterTitle: `slide ${i + 1} of ${n}: ${s.title}`,
             context: earlier,
-            passage: slideText(s),
+            passage: parts.length ? `${slideText(s)}\n\nNumbered parts of the slide (for pointing):\n${partsText(parts)}` : slideText(s),
             depth: d,
+            pointers: parts.length > 0,
             images,
             messages: [{ role: "user", text: "Please explain this slide to me." }],
           },
@@ -278,7 +315,7 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
         });
       return job;
     },
-    [apiKey, deck, depth, imagesFor, model, n, providerId],
+    [apiKey, deck, depth, imagesFor, model, n, partsFor, providerId],
   );
 
   /** Explain slide i (if needed) and start narrating it as soon as the text is ready. */
@@ -440,6 +477,27 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
     return () => document.removeEventListener("fullscreenchange", on);
   }, []);
   const focused = !showList && !transcriptOpen && panel !== "ask";
+  // What the teacher points at: the parts tagged on the current sentence, or
+  // the last ones pointed at earlier in this explanation.
+  const pointIds = useMemo(() => {
+    if (speech.status === "idle" || !units.length) return null;
+    for (let k = Math.min(speech.index, unitParts.length - 1); k >= 0; k--) {
+      if (unitParts[k]?.length) return unitParts[k];
+    }
+    return null;
+  }, [speech.status, speech.index, unitParts, units.length]);
+  const pointerBox = useMemo((): Box | null => {
+    if (!pointIds || !slideParts || slideParts.slide !== slideIdx) return null;
+    const boxes = slideParts.parts.filter((p) => pointIds.includes(p.id) && p.box).map((p) => p.box!);
+    if (!boxes.length) return null;
+    return {
+      x0: Math.min(...boxes.map((b) => b.x0)),
+      y0: Math.min(...boxes.map((b) => b.y0)),
+      x1: Math.max(...boxes.map((b) => b.x1)),
+      y1: Math.max(...boxes.map((b) => b.y1)),
+    };
+  }, [pointIds, slideParts, slideIdx]);
+
   const caption =
     speech.status !== "idle" && units[speech.index]
       ? units[speech.index]
@@ -586,9 +644,16 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
           {/* The slide */}
           <div className={`min-h-0 ${transcriptOpen ? "flex-[3]" : "flex-1"}`}>
             {deck.source === "pdf" ? (
-              <PageView file={deck.file} page={slideIdx + 1} pageCount={n} onPage={(p) => goSlide(p - 1)} unitLabel="Slide" pageRead={done.has(slideIdx)} />
+              <PageView file={deck.file} page={slideIdx + 1} pageCount={n} onPage={(p) => goSlide(p - 1)} unitLabel="Slide" pageRead={done.has(slideIdx)} pointer={pointerBox} />
             ) : (
-              <SlideCard slide={slide} number={slideIdx + 1} total={n} onPrev={() => goSlide(slideIdx - 1)} onNext={() => goSlide(slideIdx + 1)} />
+              <SlideCard
+                slide={slide}
+                number={slideIdx + 1}
+                total={n}
+                pointIds={pointIds}
+                onPrev={() => goSlide(slideIdx - 1)}
+                onNext={() => goSlide(slideIdx + 1)}
+              />
             )}
           </div>
 
@@ -687,26 +752,22 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
                   <div className="book-text space-y-2 text-[15px] leading-relaxed" style={{ textAlign: "left" }}>
                     {(() => {
                       let k = 0;
-                      return script
-                        .split(/\n+/)
-                        .map((p) => p.trim())
-                        .filter(Boolean)
-                        .map((p, pi) => (
-                          <p key={pi} style={{ textIndent: 0 }}>
-                            {splitUnits(p).map((s) => {
-                              const idx = k++;
-                              return (
-                                <span key={idx} data-u={idx} className="unit" onClick={() => (speech.status === "playing" ? speech.play(idx) : speech.seek(idx))}>
-                                  {s}
-                                </span>
-                              );
-                            })}
-                          </p>
-                        ));
+                      return parsed.map((para, pi) => (
+                        <p key={pi} style={{ textIndent: 0 }}>
+                          {para.map((u) => {
+                            const idx = k++;
+                            return (
+                              <span key={idx} data-u={idx} className="unit" onClick={() => (speech.status === "playing" ? speech.play(idx) : speech.seek(idx))}>
+                                {u.text}
+                              </span>
+                            );
+                          })}
+                        </p>
+                      ));
                     })()}
                   </div>
                 ) : live ? (
-                  <p className="stream-caret font-serif text-[15px] leading-relaxed text-ink/80">{live}</p>
+                  <p className="stream-caret font-serif text-[15px] leading-relaxed text-ink/80">{live.replace(/\s*\[\d{1,2}\]\s*/g, " ")}</p>
                 ) : loading ? (
                   <p className="text-sm text-muted">Looking at the slide and preparing the explanation…</p>
                 ) : (
@@ -814,23 +875,80 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
   );
 }
 
-/** A PowerPoint slide drawn from its text and pictures (16:9 card). */
-function SlideCard({ slide, number, total, onPrev, onNext }: { slide: Slide; number: number; total: number; onPrev: () => void; onNext: () => void }) {
+/** A PowerPoint slide drawn from its text and pictures (16:9 card), with the teacher's pointer. */
+function SlideCard({
+  slide,
+  number,
+  total,
+  pointIds,
+  onPrev,
+  onNext,
+}: {
+  slide: Slide;
+  number: number;
+  total: number;
+  /** Parts being pointed at (1 = title, then bullets, then pictures, as in pptxSlideParts). */
+  pointIds: number[] | null;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
   const urls = useMemo(() => (slide.images ?? []).map((b) => URL.createObjectURL(b)), [slide]);
   useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
-  const twoCol = urls.length > 0 && slide.lines.length > 0;
+  const lines = slide.lines.slice(0, PPTX_VISIBLE_LINES);
+  const twoCol = urls.length > 0 && lines.length > 0;
+
+  // Measure where the pointed-at parts are drawn.
+  const card = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = card.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const [box, setBox] = useState<Box | null>(null);
+  useEffect(() => {
+    const el = card.current;
+    if (!el || !pointIds?.length || !size.w) {
+      setBox(null);
+      return;
+    }
+    const base = el.getBoundingClientRect();
+    const rects = pointIds
+      .map((id) => el.querySelector<HTMLElement>(`[data-part="${id}"]`)?.getBoundingClientRect())
+      .filter((r): r is DOMRect => Boolean(r && r.width && r.height));
+    if (!rects.length) {
+      setBox(null);
+      return;
+    }
+    setBox({
+      x0: (Math.min(...rects.map((r) => r.left)) - base.left) / base.width,
+      y0: (Math.min(...rects.map((r) => r.top)) - base.top) / base.height,
+      x1: (Math.max(...rects.map((r) => r.right)) - base.left) / base.width,
+      y1: (Math.max(...rects.map((r) => r.bottom)) - base.top) / base.height,
+    });
+  }, [pointIds, size, slide]);
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="grid min-h-0 flex-1 place-items-center">
-        <div className="flex aspect-video max-h-full w-full max-w-full flex-col overflow-hidden rounded-xl bg-white p-[4%] shadow-card" style={{ containerType: "inline-size" }}>
-          <h2 className="text-[clamp(1rem,3.6cqw,2.2rem)] font-semibold leading-tight tracking-tight">{slide.title}</h2>
-          <div className={`mt-[2.5%] min-h-0 flex-1 gap-[3%] ${twoCol ? "grid grid-cols-[1.2fr_1fr]" : "flex flex-col"}`}>
-            {slide.lines.length > 0 && (
+      <div className="grid min-h-0 flex-1 place-items-center" style={{ containerType: "size" }}>
+        {/* The largest 16:9 card that fits the space. */}
+        <div
+          ref={card}
+          className="relative flex aspect-video flex-col rounded-xl bg-white p-[4%] shadow-card"
+          style={{ width: "min(100cqw, calc(100cqh * 16 / 9))", containerType: "inline-size" }}
+        >
+          <h2 data-part={1} className="self-start text-[clamp(1rem,3.6cqw,2.2rem)] font-semibold leading-tight tracking-tight">
+            {slide.title}
+          </h2>
+          <div className={`mt-[2.5%] min-h-0 flex-1 gap-[3%] overflow-hidden ${twoCol ? "grid grid-cols-[1.2fr_1fr]" : "flex flex-col"}`}>
+            {lines.length > 0 && (
               <ul className="min-h-0 space-y-[0.6em] overflow-hidden text-[clamp(0.7rem,1.9cqw,1.15rem)] leading-snug text-ink/85">
-                {slide.lines.slice(0, 14).map((l, i) => (
+                {lines.map((l, i) => (
                   <li key={i} className="flex gap-2" style={{ paddingLeft: `${l.level * 1.4}em` }}>
                     <span className="mt-[0.55em] size-[0.35em] shrink-0 rounded-full bg-[#4b3aa8]" aria-hidden />
-                    <span>{l.text}</span>
+                    <span data-part={i + 2}>{l.text}</span>
                   </li>
                 ))}
               </ul>
@@ -839,11 +957,12 @@ function SlideCard({ slide, number, total, onPrev, onNext }: { slide: Slide; num
               <div className={`grid min-h-0 gap-2 ${urls.length > 1 ? "grid-cols-2" : ""}`}>
                 {urls.map((u, i) => (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img key={i} src={u} alt="" className="h-full max-h-full w-full rounded-md object-contain" />
+                  <img key={i} data-part={lines.length + 2 + i} src={u} alt="" className="h-full max-h-full w-full rounded-md object-contain" />
                 ))}
               </div>
             )}
           </div>
+          <SlidePointer box={box} width={size.w} height={size.h} />
         </div>
       </div>
       <div className="flex items-center justify-between gap-3 px-1 pt-2 text-xs text-muted">

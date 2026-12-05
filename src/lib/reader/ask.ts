@@ -13,6 +13,8 @@ export interface AskBody {
   passage: string;
   messages: ChatMessage[];
   depth?: "quick" | "standard" | "deep";
+  /** Slide task: the passage lists numbered parts; tag sentences with [n]. */
+  pointers?: boolean;
   images?: { mediaType: string; data: string }[];
 }
 

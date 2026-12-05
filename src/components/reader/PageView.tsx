@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import { openPdf, type PdfDocument } from "@/lib/reader/pdfjs";
 import type { PageRect } from "@/lib/reader/positions";
+import { SlidePointer, type Box } from "./SlidePointer";
 
 type Viewport = ReturnType<Awaited<ReturnType<PdfDocument["getPage"]>>["getViewport"]>;
 
@@ -22,6 +23,7 @@ export function PageView({
   onPoint,
   pageRead = false,
   unitLabel = "PDF page",
+  pointer,
 }: {
   file: Blob;
   page: number;
@@ -36,6 +38,8 @@ export function PageView({
   pageRead?: boolean;
   /** Word used in "PDF page 3 of 10". */
   unitLabel?: string;
+  /** Slide mode: the part of the page the teacher is pointing at (fractions of the page). */
+  pointer?: Box | null;
 }) {
   const [doc, setDoc] = useState<PdfDocument | null>(null);
   const [viewport, setViewport] = useState<{ page: number; vp: Viewport } | null>(null);
@@ -124,6 +128,7 @@ export function PageView({
               <>
                 <Marks rects={sentence} page={page} vp={viewport.vp} className="bg-[#f5c542]/35 mix-blend-multiply transition-all duration-150" pad={0.12} />
                 <Marks rects={word} page={page} vp={viewport.vp} className="bg-[#f2a33a]/55 mix-blend-multiply" pad={0.04} />
+                {pointer !== undefined && <SlidePointer box={pointer} width={viewport.vp.width} height={viewport.vp.height} />}
               </>
             )}
           </div>
