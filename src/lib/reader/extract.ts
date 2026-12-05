@@ -4,7 +4,7 @@ import { buildBook, type ChapterStart, type Line, type PageLines } from "./layou
 import { openPdf, type PdfDocument } from "./pdfjs";
 import type { ParsedBook } from "./types";
 
-interface RawItem {
+export interface RawItem {
   str: string;
   transform: number[];
   width: number;
@@ -54,7 +54,7 @@ function wordAnchors(str: string, x: number, width: number, size: number, family
 }
 
 /** Groups pdf.js text items into lines ordered top to bottom, left to right. */
-function toLines(items: RawItem[], pageTop: number, styles: Record<string, { fontFamily?: string }> = {}): Line[] {
+export function toLines(items: RawItem[], pageTop: number, styles: Record<string, { fontFamily?: string }> = {}): Line[] {
   const pieces = items
     .filter((it) => it.str && Math.abs(it.transform[1]) < 0.01 && Math.abs(it.transform[2]) < 0.01)
     .map((it) => {
@@ -165,7 +165,7 @@ async function resolvePage(doc: PdfDocument, dest: OutlineNode["dest"]): Promise
   return null;
 }
 
-async function hashFile(buffer: ArrayBuffer): Promise<string> {
+export async function hashFile(buffer: ArrayBuffer): Promise<string> {
   try {
     const digest = await crypto.subtle.digest("SHA-256", buffer);
     return Array.from(new Uint8Array(digest).slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");

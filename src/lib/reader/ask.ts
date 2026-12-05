@@ -6,12 +6,16 @@ import { getProvider } from "../providers";
 export interface AskBody {
   provider: string;
   model: string;
-  task: "ask" | "define" | "explain";
+  task: "ask" | "define" | "explain" | "slide";
   bookTitle: string;
   chapterTitle: string;
   context: string;
   passage: string;
   messages: ChatMessage[];
+  depth?: "quick" | "standard" | "deep";
+  /** Slide task: the passage lists numbered parts; tag sentences with [n]. */
+  pointers?: boolean;
+  images?: { mediaType: string; data: string }[];
 }
 
 /** Streams an answer from /api/ask. The key travels only in the provider's header. */

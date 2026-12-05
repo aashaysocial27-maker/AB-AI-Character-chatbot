@@ -29,20 +29,23 @@ import {
   getVoiceSettings,
   getWords,
   listBooks,
-  loadBook,
+  loadItem,
   saveBook,
+  saveDeck,
   setAiSettings,
   setProgress,
   setVoiceSettings,
   setWords as storeWords,
   type VoiceSettings,
 } from "@/lib/reader/storage";
-import type { BookSummary, StoredBook, WordEntry } from "@/lib/reader/types";
+import type { BookSummary, StoredBook, StoredDeck, WordEntry } from "@/lib/reader/types";
+import { parsePdfDeck, parsePptx } from "@/lib/reader/slides";
 import { useSpeech, useVoices } from "@/lib/reader/useSpeech";
 import { AskPanel } from "./AskPanel";
 import { ChapterPanel } from "./ChapterPanel";
 import { BookView, type Selection } from "./BookView";
-import { Library } from "./Library";
+import { Library, type LibraryMode } from "./Library";
+import { SlideReader } from "./SlideReader";
 import { PageView } from "./PageView";
 import { PlayerBar } from "./PlayerBar";
 import { WordBank } from "./WordBank";
@@ -58,6 +61,8 @@ export function BookReader() {
   const [busy, setBusy] = useState(false);
   const [parseProgress, setParseProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [libraryMode, setLibraryMode] = useState<LibraryMode>("book");
+  const [deck, setDeck] = useState<StoredDeck | null>(null);
 
   // ---- reading ----
   const [chapterIdx, setChapterIdx] = useState(0);
@@ -361,8 +366,42 @@ export function BookReader() {
 
   // ---- actions ----
   async function addFile(file: File) {
-    if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
-      setError("Please choose a PDF file.");
+    const isPptx = /\.pptx$/i.test(file.name);
+    const isPdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
+    if (/\.ppt$/i.test(file.name)) {
+      setError("Old .ppt files can't be read. In PowerPoint, use File → Save As → .pptx (or PDF), then add that file.");
+      return;
+    }
+    if (!isPdf && !isPptx) {
+      setError(libraryMode === "book" ? "Please choose a PDF file." : "Please choose a .pptx or PDF presentation.");
+      return;
+    }
+    if (isPptx || libraryMode === "slides") {
+      if (isPptx && libraryMode !== "slides") setLibraryMode("slides");
+      setBusy(true);
+      setError(null);
+      setParseProgress(null);
+      try {
+        const parsed = isPptx ? await parsePptx(file) : await parsePdfDeck(file, (done, total) => setParseProgress({ done, total }));
+        await saveDeck(parsed).catch(() => {
+          // Too big for this browser's storage: it still opens, it just won't be kept.
+        });
+        setBooks(await listBooks());
+        speech.stop();
+        setDeck(parsed);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "";
+        setError(
+          /password/i.test(msg)
+            ? "This file is password-protected. Remove the password and try again."
+            : msg && /pptx|slides/i.test(msg)
+              ? msg
+              : "Could not read this presentation. It may be damaged or in an unusual format.",
+        );
+      } finally {
+        setBusy(false);
+        setParseProgress(null);
+      }
       return;
     }
     setBusy(true);
@@ -427,9 +466,12 @@ export function BookReader() {
   }
 
   async function openBook(id: string) {
-    const b = await loadBook(id);
-    if (b) openStored(b);
-    else setError("That book could not be loaded. Add the PDF again.");
+    const item = await loadItem(id);
+    if (item && "kind" in item && item.kind === "slides") {
+      speech.stop();
+      setDeck(item);
+    } else if (item) openStored(item as StoredBook);
+    else setError("That file could not be loaded. Add it again.");
   }
 
   function changeChapter(delta: number, opts?: { to?: number }) {
@@ -594,6 +636,19 @@ export function BookReader() {
   };
 
   // ---- library screen ----
+  if (deck) {
+    return (
+      <SlideReader
+        key={deck.id}
+        deck={deck}
+        onClose={() => {
+          setDeck(null);
+          void listBooks().then(setBooks);
+        }}
+      />
+    );
+  }
+
   if (!book || !chapter) {
     return (
       <main className="page-glow min-h-dvh">
@@ -603,6 +658,11 @@ export function BookReader() {
           </Link>
         </nav>
         <Library
+          mode={libraryMode}
+          onMode={(m) => {
+            setLibraryMode(m);
+            setError(null);
+          }}
           books={books}
           busy={busy}
           progress={parseProgress}

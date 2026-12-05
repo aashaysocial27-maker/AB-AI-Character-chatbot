@@ -9,7 +9,7 @@ const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
  * Claude takes the persona in the top-level `system` field and the
  * conversation in `messages` (with "assistant" instead of Gemini's "model").
  */
-export const streamAnthropic: StreamReply = async function* ({ apiKey, model, systemInstruction, messages, signal }) {
+export const streamAnthropic: StreamReply = async function* ({ apiKey, model, systemInstruction, messages, images, signal }) {
   const client = new Anthropic({ apiKey, maxRetries: 1 });
 
   const useFallbacks = FALLBACK_MODELS.has(model);
@@ -19,9 +19,18 @@ export const streamAnthropic: StreamReply = async function* ({ apiKey, model, sy
       // Thinking counts toward this cap, so leave plenty of room.
       max_tokens: 16000,
       system: systemInstruction,
-      messages: messages.map((m) => ({
+      messages: messages.map((m, i) => ({
         role: m.role === "model" ? ("assistant" as const) : ("user" as const),
-        content: m.text,
+        content:
+          images?.length && i === messages.length - 1
+            ? [
+                ...images.map((img) => ({
+                  type: "image" as const,
+                  source: { type: "base64" as const, media_type: img.mediaType, data: img.data },
+                })),
+                { type: "text" as const, text: m.text },
+              ]
+            : m.text,
       })),
       // Short chat answers: low effort keeps replies fast.
       output_config: { effort: "low" },

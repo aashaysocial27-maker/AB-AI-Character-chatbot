@@ -163,3 +163,13 @@ body {
   background: var(--color-ink);
   border: 2px solid white;
 }
+
+/* The teacher's pointer on a slide bobs gently while it points. */
+.slide-pointer { animation: pointer-bob 1.6s ease-in-out infinite; }
+@keyframes pointer-bob {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-3px, -3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slide-pointer { animation: none; }
+}

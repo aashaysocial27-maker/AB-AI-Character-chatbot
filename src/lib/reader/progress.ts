@@ -55,7 +55,7 @@ export const getSummary = (bookId: string) => read<BookSummaryProgress | null>(`
 export const setSummary = (bookId: string, s: BookSummaryProgress) => write(`reader:summary:${bookId}`, s);
 export function clearProgressStore(bookId: string) {
   try {
-    for (const k of ["heard", "bookmarks", "summary"]) window.localStorage.removeItem(`reader:${k}:${bookId}`);
+    for (const k of ["heard", "bookmarks", "summary", "narr", "slides-done", "progress"]) window.localStorage.removeItem(`reader:${k}:${bookId}`);
   } catch {
     // ignore
   }

@@ -21,6 +21,7 @@ A second app in the same project: add a PDF and it becomes a chaptered book that
 - **Progress.** Only sentences you actually listen to count; skipping ahead doesn't. Each chapter shows a progress ring and *Not started / % read / Completed*, the book shows % read and which pages are done, and the library shows a bar per book. Mark a chapter read or unread by hand, or reset. When you reopen a book, a card offers to **Continue where you stopped**. The bookmark button in the player (**Stop here**) saves your place; bookmarks are listed under Chapters → Bookmarks.
 - **Ask questions.** Summarise a chapter, explain the passage you just heard, quiz yourself, or ask anything. The AI gets the current chapter's text and sentence (`POST /api/ask`, same providers and keys as Persona Chat; Claude Sonnet 5.5 by default). Answers can be read aloud.
 - **Word bank.** Double-click (or long-press) a word → **Save word**. It keeps the sentence and chapter, fetches a dictionary meaning (dictionaryapi.dev) and can **Explain in context** with the AI. Practice mode hides meanings for self-testing; export as CSV.
+- **Presentations (slide explainer).** On the library screen, choose **Presentation** and add a PowerPoint **.pptx** or a deck saved as **PDF**. For each slide, the AI looks at the slide (the whole slide picture for PDF; text, speaker notes and pictures for .pptx), understands it, and explains it out loud like a teacher, then moves to the next slide. While it talks, a highlight box with a pointer moves to the part of the slide being explained (each bullet, diagram label or chart caption on PDF slides; title, bullets and pictures on .pptx). Choose Quick, Standard or In-depth explanations, turn automatic next-slide on or off, ask questions about a slide, and see which slides have been explained. Explanations are kept in the browser, so replaying a slide costs nothing. Old .ppt files must be saved as .pptx or PDF first. Pictures go to providers that can read images (Claude, GPT, Gemini); Groq gets the text only.
 - **Remembers.** Books are stored in this browser (IndexedDB), with your reading position, word bank and voice settings (localStorage). Nothing is uploaded except the chapter text sent to the AI when you ask a question.
 
 Claude has no speech API, so the voice comes from the browser's Speech Synthesis. Scanned PDFs (images without text) open in the Original view but have nothing to read aloud.
@@ -131,6 +132,7 @@ src/
     reader/positions.ts      Sentence/word → boxes on the original PDF page, and back
     reader/progress.ts       Heard sentences, chapter/page progress, bookmarks
     reader/voice-options.ts  Reading styles, OpenAI voices and style instructions
+    reader/slides.ts         .pptx (JSZip) and PDF deck parsing, slide pictures for the AI
   components/
     PersonaChat.tsx          Screen state and layout
     PersonaPicker.tsx        Character chips and card
@@ -141,7 +143,7 @@ src/
     ComparisonCard.tsx       Previous character's answer
     SettingsCard.tsx         Provider, API key and model
     Portrait.tsx, Markdown.tsx, Card.tsx, CopyButton.tsx
-    reader/                  BookReader, Library, BookView, PageView, PlayerBar, AskPanel, WordBank
+    reader/                  BookReader, SlideReader, Library, BookView, PageView, PlayerBar, AskPanel, WordBank, ChapterPanel
 public/portraits/            Illustrated SVG portraits
 ```
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { DEFAULT_TTS_MODEL, type CheckIns, type ReadingStyle, type VoiceEngine } from "./voice-options";
-import type { BookSummary, ParsedBook, ReadingProgress, StoredBook, WordEntry } from "./types";
+import type { BookSummary, ParsedBook, ReadingProgress, StoredBook, StoredDeck, WordEntry } from "./types";
 
 /**
  * Books (the parsed chapters plus the original PDF) live in IndexedDB in this
@@ -52,18 +52,36 @@ export async function loadBook(id: string): Promise<StoredBook | undefined> {
   }
 }
 
+export async function saveDeck(deck: StoredDeck): Promise<void> {
+  await tx("readwrite", (s) => s.put(deck));
+}
+
+/** A book or a slide deck, whichever has this id. */
+export async function loadItem(id: string): Promise<StoredBook | StoredDeck | undefined> {
+  try {
+    return await tx<StoredBook | StoredDeck | undefined>("readonly", (s) => s.get(id));
+  } catch {
+    return undefined;
+  }
+}
+
 export async function listBooks(): Promise<BookSummary[]> {
   try {
-    const all = await tx<StoredBook[]>("readonly", (s) => s.getAll());
+    const all = await tx<(StoredBook | StoredDeck)[]>("readonly", (s) => s.getAll());
     return all
-      .map((b) => ({
-        id: b.id,
-        title: b.title,
-        author: b.author,
-        pageCount: b.pageCount,
-        chapterCount: b.chapters.length,
-        addedAt: b.addedAt,
-      }))
+      .map((b): BookSummary =>
+        "kind" in b && b.kind === "slides"
+          ? { kind: "slides", id: b.id, title: b.title, pageCount: b.slides.length, chapterCount: b.slides.length, addedAt: b.addedAt }
+          : {
+              kind: "book",
+              id: b.id,
+              title: b.title,
+              author: (b as StoredBook).author,
+              pageCount: (b as StoredBook).pageCount,
+              chapterCount: (b as StoredBook).chapters.length,
+              addedAt: b.addedAt,
+            },
+      )
       .sort((a, b) => b.addedAt - a.addedAt);
   } catch {
     return [];
