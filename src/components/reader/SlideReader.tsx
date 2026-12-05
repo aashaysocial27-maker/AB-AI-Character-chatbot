@@ -1,7 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, GraduationCap, LayoutList, LoaderCircle, Play, RotateCcw, Sparkles, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Captions,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  GraduationCap,
+  LayoutList,
+  LoaderCircle,
+  Maximize2,
+  Minimize2,
+  PanelLeftClose,
+  Play,
+  RotateCcw,
+  Scan,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { getProvider, type ProviderId } from "@/lib/providers";
 import { useSessionKey } from "@/lib/useSessionKey";
 import { streamAsk } from "@/lib/reader/ask";
@@ -76,6 +93,11 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Set<number>>(() => new Set(readJson<number[]>(`reader:slides-done:${deck.id}`, [])));
   const [panel, setPanel] = useState<"slides" | "ask" | null>(null);
+  /** Desktop: show the slide list on the left. */
+  const [showList, setShowList] = useState(() => readJson<boolean>("reader:slide-list", true));
+  /** The teacher's explanation as a full transcript, or as a one-line caption under the slide. */
+  const [transcriptOpen, setTranscriptOpen] = useState(() => readJson<boolean>("reader:slide-transcript", false));
+  const [fullscreen, setFullscreen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Voice and AI settings are shared with the book reader.
@@ -390,6 +412,45 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
       active ? "bg-ink text-white" : "text-ink/75 hover:bg-white hover:text-ink"
     }`;
 
+  const toggleList = () => {
+    if (window.innerWidth < 1024) return setPanel(panel === "slides" ? null : "slides");
+    setShowList((v) => {
+      writeJson("reader:slide-list", !v);
+      return !v;
+    });
+  };
+  const toggleTranscript = (open = !transcriptOpen) => {
+    setTranscriptOpen(open);
+    writeJson("reader:slide-transcript", open);
+  };
+  /** Hide everything except the slide, the caption and the player. */
+  const focusSlide = () => {
+    setShowList(false);
+    writeJson("reader:slide-list", false);
+    toggleTranscript(false);
+    setPanel(null);
+  };
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen?.();
+    else void document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+  useEffect(() => {
+    const on = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+  const focused = !showList && !transcriptOpen && panel !== "ask";
+  const caption =
+    speech.status !== "idle" && units[speech.index]
+      ? units[speech.index]
+      : live
+        ? "Looking at the slide and preparing the explanation…"
+        : loading
+          ? "Looking at the slide and preparing the explanation…"
+          : script
+            ? "Explanation ready. Press Read aloud to hear it."
+            : "";
+
   const slideList = (
     <div className="flex h-full min-h-0 flex-col">
       <div className="border-b border-line px-4 py-3">
@@ -399,6 +460,9 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
           </h2>
           <button type="button" onClick={() => setPanel(null)} className="grid size-8 place-items-center rounded-full text-muted hover:bg-page lg:hidden" aria-label="Close">
             <X className="size-4" strokeWidth={1.75} />
+          </button>
+          <button type="button" onClick={toggleList} className="hidden size-8 place-items-center rounded-full text-muted hover:bg-page hover:text-ink lg:grid" aria-label="Hide slide list" title="Hide slide list">
+            <PanelLeftClose className="size-4" strokeWidth={1.75} />
           </button>
         </div>
         <div className="mt-2 flex items-baseline justify-between text-xs">
@@ -449,7 +513,13 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
         <button type="button" onClick={() => { speech.stop(); onClose(); }} className="grid size-9 shrink-0 place-items-center rounded-full text-ink/75 hover:bg-white" aria-label="Back to your library" title="Your library">
           <ArrowLeft className="size-4" strokeWidth={1.75} />
         </button>
-        <button type="button" onClick={() => setPanel(panel === "slides" ? null : "slides")} className={`${headerBtn(panel === "slides")} lg:hidden`}>
+        <button
+          type="button"
+          onClick={toggleList}
+          className={headerBtn(panel === "slides" || false)}
+          aria-pressed={showList}
+          title="Show or hide the slide list"
+        >
           <LayoutList className="size-4" strokeWidth={1.75} aria-hidden />
           <span className="hidden sm:inline">Slides</span>
         </button>
@@ -459,14 +529,42 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
             Slide {slideIdx + 1} of {n} · {slide.title}
           </p>
         </div>
-        <button type="button" onClick={() => setPanel(panel === "ask" ? null : "ask")} className={headerBtn(panel === "ask")}>
+        <button
+          type="button"
+          onClick={() => toggleTranscript()}
+          className={headerBtn(transcriptOpen)}
+          aria-pressed={transcriptOpen}
+          title="Full transcript, or a one-line caption under the slide"
+        >
+          <Captions className="size-4" strokeWidth={1.75} aria-hidden />
+          <span className="hidden sm:inline">Transcript</span>
+        </button>
+        <button type="button" onClick={() => setPanel(panel === "ask" ? null : "ask")} className={headerBtn(panel === "ask")} aria-pressed={panel === "ask"}>
           <Sparkles className="size-4" strokeWidth={1.75} aria-hidden />
           <span className="hidden sm:inline">Ask</span>
+        </button>
+        <span className="mx-0.5 hidden h-5 w-px bg-black/10 sm:block" aria-hidden />
+        <button
+          type="button"
+          onClick={focusSlide}
+          disabled={focused}
+          className={`${headerBtn(false)} disabled:opacity-40`}
+          title="Hide panels: show only the slide"
+        >
+          <Scan className="size-4" strokeWidth={1.75} aria-hidden />
+          <span className="hidden md:inline">Focus</span>
+        </button>
+        <button type="button" onClick={toggleFullscreen} className={headerBtn(false)} aria-label={fullscreen ? "Exit full screen" : "Full screen"} title={fullscreen ? "Exit full screen" : "Full screen"}>
+          {fullscreen ? <Minimize2 className="size-4" strokeWidth={1.75} /> : <Maximize2 className="size-4" strokeWidth={1.75} />}
         </button>
       </header>
 
       <div className="relative flex min-h-0 flex-1">
-        <aside className={`${panel === "slides" ? "fixed inset-0 z-40 bg-white" : "hidden"} lg:static lg:z-auto lg:block lg:w-64 lg:shrink-0 lg:bg-transparent lg:pl-3`}>
+        <aside
+          className={`${panel === "slides" ? "fixed inset-0 z-40 bg-white" : "hidden"} lg:static lg:z-auto lg:w-64 lg:shrink-0 lg:bg-transparent lg:pl-3 ${
+            showList ? "lg:block" : "lg:hidden"
+          }`}
+        >
           <div className="h-full lg:rounded-3xl lg:border lg:border-black/[0.05] lg:bg-white/80 lg:shadow-card">{slideList}</div>
         </aside>
 
@@ -486,7 +584,7 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
           )}
 
           {/* The slide */}
-          <div className="min-h-0 flex-[3]">
+          <div className={`min-h-0 ${transcriptOpen ? "flex-[3]" : "flex-1"}`}>
             {deck.source === "pdf" ? (
               <PageView file={deck.file} page={slideIdx + 1} pageCount={n} onPage={(p) => goSlide(p - 1)} unitLabel="Slide" pageRead={done.has(slideIdx)} />
             ) : (
@@ -494,92 +592,134 @@ export function SlideReader({ deck, onClose }: { deck: StoredDeck; onClose: () =
             )}
           </div>
 
-          {/* The teacher's explanation */}
-          <div className="flex min-h-[9rem] flex-[2] flex-col rounded-3xl border border-black/[0.05] bg-white shadow-card">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-              <p className="flex items-center gap-1.5 text-xs font-semibold text-[#4b3aa8]">
-                <GraduationCap className="size-4" strokeWidth={1.75} aria-hidden /> Teacher&apos;s explanation
-                {loading && <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} aria-label="thinking" />}
-              </p>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="flex rounded-full border border-line bg-page/60 p-0.5">
-                  {DEPTHS.map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => {
-                        setDepthState(d.id);
-                        writeJson("reader:slide-depth", d.id);
-                        speech.stop();
+          {/* The teacher's explanation: a one-line caption, or the full transcript */}
+          {!transcriptOpen && (
+            <div className="flex items-center gap-3 rounded-2xl border border-black/[0.05] bg-white px-4 py-2.5 shadow-card">
+              <GraduationCap className="size-4 shrink-0 text-[#4b3aa8]" strokeWidth={1.75} aria-hidden />
+              {error ? (
+                <p role="alert" className="min-w-0 flex-1 truncate text-sm text-[#8a3d12]">
+                  {error}
+                </p>
+              ) : caption ? (
+                <p className="min-w-0 flex-1 font-serif text-[15px] leading-snug text-ink/85 line-clamp-2" aria-live="polite">
+                  {caption}
+                </p>
+              ) : (
+                <p className="min-w-0 flex-1 text-sm text-muted">The teacher will look at this slide and explain it out loud.</p>
+              )}
+              {(loading || (speech.buffering && speech.status === "playing")) && (
+                <LoaderCircle className="size-4 shrink-0 animate-spin text-muted" strokeWidth={2} aria-label="thinking" />
+              )}
+              {!script && !loading && !error && (
+                <button type="button" onClick={() => startSlide(slideIdx)} className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#4b3aa8] px-3.5 py-1.5 text-xs font-medium text-white">
+                  <GraduationCap className="size-3.5" strokeWidth={1.75} aria-hidden /> Explain this slide
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => toggleTranscript(true)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[11px] text-muted hover:text-ink"
+                title="Show the full transcript and options"
+              >
+                <ChevronUp className="size-3.5" strokeWidth={1.75} aria-hidden /> Transcript
+              </button>
+            </div>
+          )}
+          {transcriptOpen && (
+            <div className="flex min-h-[9rem] flex-[2] flex-col rounded-3xl border border-black/[0.05] bg-white shadow-card">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-[#4b3aa8]">
+                  <GraduationCap className="size-4" strokeWidth={1.75} aria-hidden /> Teacher&apos;s explanation
+                  {loading && <LoaderCircle className="size-3.5 animate-spin" strokeWidth={2} aria-label="thinking" />}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex rounded-full border border-line bg-page/60 p-0.5">
+                    {DEPTHS.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          setDepthState(d.id);
+                          writeJson("reader:slide-depth", d.id);
+                          speech.stop();
+                        }}
+                        aria-pressed={depth === d.id}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] ${depth === d.id ? "bg-ink text-white" : "text-muted hover:text-ink"}`}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-[11px] text-muted">
+                    <input
+                      type="checkbox"
+                      checked={autoAdvance}
+                      onChange={(e) => {
+                        setAutoAdvance(e.target.checked);
+                        writeJson("reader:slide-auto", e.target.checked);
                       }}
-                      aria-pressed={depth === d.id}
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] ${depth === d.id ? "bg-ink text-white" : "text-muted hover:text-ink"}`}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
-                </div>
-                <label className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-[11px] text-muted">
-                  <input
-                    type="checkbox"
-                    checked={autoAdvance}
-                    onChange={(e) => {
-                      setAutoAdvance(e.target.checked);
-                      writeJson("reader:slide-auto", e.target.checked);
-                    }}
-                    className="accent-[#4b3aa8]"
-                  />
-                  Next slide automatically
-                </label>
-                {script && (
-                  <button type="button" onClick={explainAgain} className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-0.5 text-[11px] text-muted hover:text-ink" title="Write a new explanation">
-                    <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden /> Explain again
+                      className="accent-[#4b3aa8]"
+                    />
+                    Next slide automatically
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => toggleTranscript(false)}
+                    className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-0.5 text-[11px] text-muted hover:text-ink"
+                    title="Collapse to a one-line caption"
+                  >
+                    <ChevronDown className="size-3" strokeWidth={1.75} aria-hidden /> Collapse
                   </button>
+                  {script && (
+                    <button type="button" onClick={explainAgain} className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-0.5 text-[11px] text-muted hover:text-ink" title="Write a new explanation">
+                      <RotateCcw className="size-3" strokeWidth={1.75} aria-hidden /> Explain again
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+                {error ? (
+                  <div role="alert" className="rounded-2xl border border-[#f1c9b0] bg-[#fdf1e9] px-3.5 py-2.5 text-sm text-[#8a3d12]">
+                    {error}
+                    {/key/i.test(error) && <span className="block pt-1 text-xs">Add a key under Ask → AI settings, then press Explain slide.</span>}
+                  </div>
+                ) : script ? (
+                  <div className="book-text space-y-2 text-[15px] leading-relaxed" style={{ textAlign: "left" }}>
+                    {(() => {
+                      let k = 0;
+                      return script
+                        .split(/\n+/)
+                        .map((p) => p.trim())
+                        .filter(Boolean)
+                        .map((p, pi) => (
+                          <p key={pi} style={{ textIndent: 0 }}>
+                            {splitUnits(p).map((s) => {
+                              const idx = k++;
+                              return (
+                                <span key={idx} data-u={idx} className="unit" onClick={() => (speech.status === "playing" ? speech.play(idx) : speech.seek(idx))}>
+                                  {s}
+                                </span>
+                              );
+                            })}
+                          </p>
+                        ));
+                    })()}
+                  </div>
+                ) : live ? (
+                  <p className="stream-caret font-serif text-[15px] leading-relaxed text-ink/80">{live}</p>
+                ) : loading ? (
+                  <p className="text-sm text-muted">Looking at the slide and preparing the explanation…</p>
+                ) : (
+                  <div className="flex flex-col items-start gap-2">
+                    <p className="text-sm text-muted">The teacher will look at this slide, understand it, and explain it out loud.</p>
+                    <button type="button" onClick={() => startSlide(slideIdx)} className="inline-flex items-center gap-1.5 rounded-full bg-[#4b3aa8] px-4 py-2 text-sm font-medium text-white">
+                      <GraduationCap className="size-4" strokeWidth={1.75} aria-hidden /> Explain this slide
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
-            <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-              {error ? (
-                <div role="alert" className="rounded-2xl border border-[#f1c9b0] bg-[#fdf1e9] px-3.5 py-2.5 text-sm text-[#8a3d12]">
-                  {error}
-                  {/key/i.test(error) && <span className="block pt-1 text-xs">Add a key under Ask → AI settings, then press Explain slide.</span>}
-                </div>
-              ) : script ? (
-                <div className="book-text space-y-2 text-[15px] leading-relaxed" style={{ textAlign: "left" }}>
-                  {(() => {
-                    let k = 0;
-                    return script
-                      .split(/\n+/)
-                      .map((p) => p.trim())
-                      .filter(Boolean)
-                      .map((p, pi) => (
-                        <p key={pi} style={{ textIndent: 0 }}>
-                          {splitUnits(p).map((s) => {
-                            const idx = k++;
-                            return (
-                              <span key={idx} data-u={idx} className="unit" onClick={() => (speech.status === "playing" ? speech.play(idx) : speech.seek(idx))}>
-                                {s}
-                              </span>
-                            );
-                          })}
-                        </p>
-                      ));
-                  })()}
-                </div>
-              ) : live ? (
-                <p className="stream-caret font-serif text-[15px] leading-relaxed text-ink/80">{live}</p>
-              ) : loading ? (
-                <p className="text-sm text-muted">Looking at the slide and preparing the explanation…</p>
-              ) : (
-                <div className="flex flex-col items-start gap-2">
-                  <p className="text-sm text-muted">The teacher will look at this slide, understand it, and explain it out loud.</p>
-                  <button type="button" onClick={() => startSlide(slideIdx)} className="inline-flex items-center gap-1.5 rounded-full bg-[#4b3aa8] px-4 py-2 text-sm font-medium text-white">
-                    <GraduationCap className="size-4" strokeWidth={1.75} aria-hidden /> Explain this slide
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
+          )}
 
           <PlayerBar
             status={speech.status}
